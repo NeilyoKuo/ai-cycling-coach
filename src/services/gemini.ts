@@ -10,28 +10,93 @@ import type {
   WorkoutBarSegment,
 } from '../types';
 
-export const GEMINI_MODELS: Array<{ id: GeminiModelId; label: string; desc: string }> = [
+export interface GeminiModelMeta {
+  id: GeminiModelId;
+  label: string;
+  desc: string;
+  inputPerMillionUsd: number;
+  cachedPerMillionUsd: number;
+  outputPerMillionUsd: number;
+  freeTierSupported: boolean;
+}
+
+export const GEMINI_MODELS: GeminiModelMeta[] = [
   {
     id: 'gemini-4-hydrogen',
-    label: 'Gemini 4 Hydrogen（推薦）',
-    desc: '速度與專業推理最均衡，適合日常課表分析與互動',
+    label: 'Gemini 4 Hydrogen（推薦｜支援免費額度）',
+    desc: '速度與專業推理最均衡（付費 $1.50 / $7.50 per 1M）',
+    inputPerMillionUsd: 1.5,
+    cachedPerMillionUsd: 0.075,
+    outputPerMillionUsd: 7.5,
+    freeTierSupported: true,
   },
   {
     id: 'gemini-4-neon',
-    label: 'Gemini 4 Neon',
-    desc: '進階旗艦推理，適合深度賽事週期化規劃',
+    label: 'Gemini 4 Neon（需 $10 抵免額／付費）',
+    desc: '進階旗艦推理，適合深度賽事規劃（$3.00 / $15.00 per 1M）',
+    inputPerMillionUsd: 3.0,
+    cachedPerMillionUsd: 0.15,
+    outputPerMillionUsd: 15.0,
+    freeTierSupported: false,
   },
   {
     id: 'gemini-4-carbon',
-    label: 'Gemini 4 Carbon',
-    desc: '最高深度分析能力，適合複雜多週數據回顧',
+    label: 'Gemini 4 Carbon（需 $10 抵免額／付費）',
+    desc: '最高深度分析能力（$4.00 / $20.00 per 1M）',
+    inputPerMillionUsd: 4.0,
+    cachedPerMillionUsd: 0.2,
+    outputPerMillionUsd: 20.0,
+    freeTierSupported: false,
   },
   {
     id: 'gemini-3.5-flash-lite',
-    label: 'Gemini 3.5 Flash-Lite',
-    desc: '最快速、最低成本的輕量回覆',
+    label: 'Gemini 3.5 Flash-Lite（支援免費額度）',
+    desc: '最快速、最低成本（付費 $0.30 / $2.50 per 1M）',
+    inputPerMillionUsd: 0.3,
+    cachedPerMillionUsd: 0.03,
+    outputPerMillionUsd: 2.5,
+    freeTierSupported: true,
   },
 ];
+
+export function calculateUsageCost(
+  modelId: GeminiModelId,
+  raw: {
+    total_input_tokens?: number;
+    total_cached_tokens?: number;
+    total_output_tokens?: number;
+    total_thought_tokens?: number;
+    total_tokens?: number;
+  },
+): import('../types').MessageUsage {
+  const meta = GEMINI_MODELS.find((m) => m.id === modelId) ?? GEMINI_MODELS[0];
+  const inputTokens = raw.total_input_tokens ?? 0;
+  const cachedTokens = Math.min(inputTokens, raw.total_cached_tokens ?? 0);
+  const uncachedInput = Math.max(0, inputTokens - cachedTokens);
+  const outputTokens = raw.total_output_tokens ?? 0;
+  const thoughtTokens = raw.total_thought_tokens ?? 0;
+  const totalTokens = raw.total_tokens ?? inputTokens + outputTokens + thoughtTokens;
+
+  // If total_tokens counts thoughtTokens separately from total_output_tokens, include both in billable output
+  const billableOutput =
+    totalTokens >= inputTokens + outputTokens + thoughtTokens
+      ? outputTokens + thoughtTokens
+      : Math.max(outputTokens, thoughtTokens);
+
+  const estimatedCostUsd =
+    (uncachedInput / 1_000_000) * meta.inputPerMillionUsd +
+    (cachedTokens / 1_000_000) * meta.cachedPerMillionUsd +
+    (billableOutput / 1_000_000) * meta.outputPerMillionUsd;
+
+  return {
+    inputTokens,
+    cachedTokens,
+    outputTokens: billableOutput,
+    thoughtTokens,
+    totalTokens,
+    estimatedCostUsd,
+  };
+}
 
 export function buildCoachSystemInstruction(ctx: {
   profile: AthleteProfile;
@@ -174,7 +239,11 @@ export async function streamCoachReply(params: {
   input: string;
   previousInteractionId?: string;
   onDelta: (chunk: string) => void;
-}): Promise<{ text: string; interactionId?: string }> {
+}): Promise<{
+  text: string;
+  interactionId?: string;
+  usage?: import('../types').MessageUsage;
+}> {
   const ai = new GoogleGenAI({ apiKey: params.apiKey.trim() });
   const stream = await ai.interactions.create({
     model: params.model,
@@ -186,6 +255,7 @@ export async function streamCoachReply(params: {
 
   let fullText = '';
   let interactionId: string | undefined;
+  let usage: import('../types').MessageUsage | undefined;
 
   for await (const event of stream) {
     if (event.event_type === 'interaction.created' && event.interaction?.id) {
@@ -196,12 +266,17 @@ export async function streamCoachReply(params: {
         fullText += piece;
         params.onDelta(piece);
       }
-    } else if (event.event_type === 'interaction.completed' && event.interaction?.id) {
-      interactionId = event.interaction.id;
+    } else if (event.event_type === 'interaction.completed') {
+      if (event.interaction?.id) {
+        interactionId = event.interaction.id;
+      }
+      if (event.interaction?.usage) {
+        usage = calculateUsageCost(params.model, event.interaction.usage);
+      }
     }
   }
 
-  return { text: fullText, interactionId };
+  return { text: fullText, interactionId, usage };
 }
 
 /**

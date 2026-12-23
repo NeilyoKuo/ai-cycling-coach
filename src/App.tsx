@@ -30,6 +30,7 @@ import type {
   ChatMessage,
   CoachMemoryItem,
   IntervalsActivity,
+  MonthlyUsageSummary,
   ParsedWorkout,
   PlannedEvent,
   WellnessDay,
@@ -41,8 +42,11 @@ import {
   loadChatHistory,
   loadLastInteractionId,
   loadMemories,
+  loadMonthlyUsage,
   loadProfile,
   loadSettings,
+  recordMonthlyUsage,
+  resetMonthlyUsage,
   saveChatHistory,
   saveLastInteractionId,
   saveMemories,
@@ -58,6 +62,9 @@ export function App() {
   const [profile, setProfile] = useState<AthleteProfile>(() => loadProfile());
   const [memories, setMemories] = useState<CoachMemoryItem[]>(() => loadMemories());
   const [messages, setMessages] = useState<ChatMessage[]>(() => loadChatHistory());
+  const [monthlyUsage, setMonthlyUsage] = useState<MonthlyUsageSummary>(() =>
+    loadMonthlyUsage(),
+  );
   const [lastInteractionId, setLastInteractionId] = useState<string | undefined>(() =>
     loadLastInteractionId(),
   );
@@ -216,9 +223,15 @@ export function App() {
         saveLastInteractionId(result.interactionId);
       }
 
+      if (result.usage) {
+        setMonthlyUsage(recordMonthlyUsage(result.usage));
+      }
+
       setMessages((prev) => {
         const finalized = prev.map((m) =>
-          m.id === assistantId ? { ...m, content: result.text || m.content } : m,
+          m.id === assistantId
+            ? { ...m, content: result.text || m.content, usage: result.usage }
+            : m,
         );
         saveChatHistory(finalized);
         return finalized;
@@ -239,6 +252,11 @@ export function App() {
     } finally {
       setStreaming(false);
     }
+  };
+
+  const handleResetMonthlyUsage = () => {
+    setMonthlyUsage(resetMonthlyUsage());
+    showToast('已重設本月預估花費統計');
   };
 
   const handleResetChat = () => {
@@ -468,11 +486,13 @@ export function App() {
             memories={memories}
             activities={activities}
             wellness={wellness}
+            monthlyUsage={monthlyUsage}
             isDemo={isDemo}
             pendingPrompt={pendingPrompt}
             onClearPendingPrompt={() => setPendingPrompt(null)}
             onSendMessage={handleSendMessage}
             onResetChat={handleResetChat}
+            onResetMonthlyUsage={handleResetMonthlyUsage}
             onSyncWorkout={handleSyncWorkout}
             onOpenSettings={() => setSettingsOpen(true)}
           />

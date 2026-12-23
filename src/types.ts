@@ -75,12 +75,31 @@ export interface ParsedWorkout {
   summary?: string;
 }
 
+export interface MessageUsage {
+  inputTokens: number;
+  cachedTokens: number;
+  outputTokens: number;
+  thoughtTokens: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+}
+
+export interface MonthlyUsageSummary {
+  monthKey: string; // YYYY-MM
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  estimatedCostUsd: number;
+  monthlyBudgetUsd: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;
   model?: string;
+  usage?: MessageUsage;
 }
 
 export type GeminiModelId =

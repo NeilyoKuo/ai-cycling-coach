@@ -4,6 +4,8 @@ import type {
   AthleteProfile,
   ChatMessage,
   CoachMemoryItem,
+  MessageUsage,
+  MonthlyUsageSummary,
 } from '../types';
 
 const KEYS = {
@@ -12,6 +14,7 @@ const KEYS = {
   memories: 'velomind_memories_v1',
   chat: 'velomind_chat_v1',
   interactionId: 'velomind_last_interaction_v1',
+  monthlyUsage: 'velomind_monthly_usage_v1',
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -132,4 +135,59 @@ export function importBackupJson(jsonText: string): {
   saveLastInteractionId(undefined);
 
   return { profile, memories, chat };
+}
+
+function currentMonthKey(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function loadMonthlyUsage(): MonthlyUsageSummary {
+  const monthKey = currentMonthKey();
+  const empty: MonthlyUsageSummary = {
+    monthKey,
+    requests: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    estimatedCostUsd: 0,
+    monthlyBudgetUsd: 10,
+  };
+  try {
+    const raw = localStorage.getItem(KEYS.monthlyUsage);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as MonthlyUsageSummary;
+    if (parsed.monthKey !== monthKey) {
+      return { ...empty, monthlyBudgetUsd: parsed.monthlyBudgetUsd || 10 };
+    }
+    return { ...empty, ...parsed };
+  } catch {
+    return empty;
+  }
+}
+
+export function recordMonthlyUsage(usage: MessageUsage): MonthlyUsageSummary {
+  const cur = loadMonthlyUsage();
+  const next: MonthlyUsageSummary = {
+    ...cur,
+    requests: cur.requests + 1,
+    inputTokens: cur.inputTokens + usage.inputTokens,
+    outputTokens: cur.outputTokens + usage.outputTokens,
+    estimatedCostUsd: +(cur.estimatedCostUsd + usage.estimatedCostUsd).toFixed(6),
+  };
+  localStorage.setItem(KEYS.monthlyUsage, JSON.stringify(next));
+  return next;
+}
+
+export function resetMonthlyUsage(): MonthlyUsageSummary {
+  const cur = loadMonthlyUsage();
+  const next: MonthlyUsageSummary = {
+    monthKey: currentMonthKey(),
+    requests: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    estimatedCostUsd: 0,
+    monthlyBudgetUsd: cur.monthlyBudgetUsd || 10,
+  };
+  localStorage.setItem(KEYS.monthlyUsage, JSON.stringify(next));
+  return next;
 }

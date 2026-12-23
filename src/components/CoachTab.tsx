@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import {
   CalendarPlus,
   Check,
+  Coins,
+  ExternalLink,
   RotateCcw,
   Send,
   Settings,
@@ -14,6 +16,7 @@ import type {
   ChatMessage,
   CoachMemoryItem,
   IntervalsActivity,
+  MonthlyUsageSummary,
   ParsedWorkout,
   WellnessDay,
 } from '../types';
@@ -27,11 +30,13 @@ interface CoachTabProps {
   memories: CoachMemoryItem[];
   activities: IntervalsActivity[];
   wellness: WellnessDay[];
+  monthlyUsage: MonthlyUsageSummary;
   isDemo: boolean;
   pendingPrompt: string | null;
   onClearPendingPrompt: () => void;
   onSendMessage: (text: string) => void;
   onResetChat: () => void;
+  onResetMonthlyUsage: () => void;
   onSyncWorkout: (workout: ParsedWorkout) => Promise<void>;
   onOpenSettings: () => void;
 }
@@ -100,11 +105,13 @@ export function CoachTab({
   memories,
   activities,
   wellness,
+  monthlyUsage,
   isDemo,
   pendingPrompt,
   onClearPendingPrompt,
   onSendMessage,
   onResetChat,
+  onResetMonthlyUsage,
   onSyncWorkout,
   onOpenSettings,
 }: CoachTabProps) {
@@ -144,6 +151,14 @@ export function CoachTab({
 
   const latestW = wellness[wellness.length - 1];
   const tsb = latestW ? +(latestW.ctl - latestW.atl).toFixed(1) : 0;
+
+  const budgetUsd = monthlyUsage.monthlyBudgetUsd || 10;
+  const usedPct = Math.min(100, (monthlyUsage.estimatedCostUsd / budgetUsd) * 100);
+  const remainingUsd = Math.max(0, budgetUsd - monthlyUsage.estimatedCostUsd);
+  const barColor =
+    usedPct >= 85 ? 'var(--crimson)' : usedPct >= 60 ? 'var(--ochre)' : 'var(--pine)';
+
+  const formatUsd = (val: number) => (val < 0.01 && val > 0 ? `$${val.toFixed(4)}` : `$${val.toFixed(3)}`);
 
   return (
     <div className="coach-layout">
@@ -272,6 +287,14 @@ export function CoachTab({
                       hour: '2-digit',
                       minute: '2-digit',
                     })}
+                    {msg.usage && (
+                      <>
+                        {' '}
+                        · {msg.usage.inputTokens.toLocaleString()} in /{' '}
+                        {msg.usage.outputTokens.toLocaleString()} out · 預估{' '}
+                        {formatUsd(msg.usage.estimatedCostUsd)} USD
+                      </>
+                    )}
                   </span>
                 </div>
               );
@@ -308,48 +331,122 @@ export function CoachTab({
         </form>
       </section>
 
-      {/* Right Context Sidebar */}
-      <aside className="card context-card">
-        <div>
-          <h3 className="card-title">教練已讀取的上下文</h3>
-          <p className="card-subtitle">每次提問都會自動帶入以下最新狀態</p>
+      {/* Right Context + Spend Sidebar */}
+      <aside className="stack-lg" style={{ gap: 16 }}>
+        {/* Monthly Estimated Spend Card */}
+        <div className="card context-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <Coins size={16} color="var(--accent)" />
+              <h3 className="card-title">本月預估花費</h3>
+            </div>
+            <span className="badge badge-neutral mono">{monthlyUsage.monthKey}</span>
+          </div>
+
+          <div>
+            <div className="spend-amount mono">
+              ${monthlyUsage.estimatedCostUsd.toFixed(3)}
+              <span className="kpi-unit">/ ${budgetUsd.toFixed(0)} USD</span>
+            </div>
+            <div className="budget-bar-track" aria-label="每月抵免額使用進度">
+              <div
+                className="budget-bar-fill"
+                style={{ width: `${usedPct}%`, backgroundColor: barColor }}
+              />
+            </div>
+            <div
+              className="helper-text mono"
+              style={{ display: 'flex', justifyContent: 'space-between' }}
+            >
+              <span>預估剩餘 ~${remainingUsd.toFixed(2)}</span>
+              <span>{usedPct.toFixed(1)}%</span>
+            </div>
+          </div>
+
+          <div>
+            <div className="context-row">
+              <span>本月對話次數</span>
+              <strong className="mono">{monthlyUsage.requests} 次</strong>
+            </div>
+            <div className="context-row">
+              <span>累計輸入 / 輸出</span>
+              <strong className="mono">
+                {(monthlyUsage.inputTokens / 1000).toFixed(1)}k /{' '}
+                {(monthlyUsage.outputTokens / 1000).toFixed(1)}k
+              </strong>
+            </div>
+          </div>
+
+          <div className="spend-links">
+            <a
+              className="spend-link"
+              href="https://console.cloud.google.com/billing/credits"
+              target="_blank"
+              rel="noreferrer"
+            >
+              <span>查詢實際剩餘 $10 抵免額</span>
+              <ExternalLink size={13} />
+            </a>
+            <a
+              className="spend-link"
+              href="https://aistudio.google.com/usage"
+              target="_blank"
+              rel="noreferrer"
+            >
+              <span>Google AI Studio 用量報表</span>
+              <ExternalLink size={13} />
+            </a>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={onResetMonthlyUsage}
+            style={{ alignSelf: 'flex-start', paddingLeft: 0 }}
+          >
+            重設本機本月統計
+          </button>
         </div>
-        <div>
-          <div className="context-row">
-            <span>資料來源</span>
-            <strong className="mono">{isDemo ? '展示模式' : 'Intervals.icu'}</strong>
+
+        {/* Coach Context Card */}
+        <div className="card context-card">
+          <div>
+            <h3 className="card-title">教練已讀取的上下文</h3>
+            <p className="card-subtitle">每次提問都會自動帶入以下最新狀態</p>
           </div>
-          <div className="context-row">
-            <span>目前 FTP / 推力比</span>
-            <strong className="mono">
-              {profile.ftp}W ({(profile.ftp / profile.weightKg).toFixed(2)})
-            </strong>
-          </div>
-          <div className="context-row">
-            <span>CTL / ATL / TSB</span>
-            <strong className="mono">
-              {latestW ? `${latestW.ctl.toFixed(0)} / ${latestW.atl.toFixed(0)} / ${tsb}` : '-'}
-            </strong>
-          </div>
-          <div className="context-row">
-            <span>最新 HRV / RHR</span>
-            <strong className="mono">
-              {latestW?.hrv ?? '-'}ms / {latestW?.restingHR ?? '-'}bpm
-            </strong>
-          </div>
-          <div className="context-row">
-            <span>已帶入騎乘數</span>
-            <strong className="mono">最近 {Math.min(10, activities.length)} 筆</strong>
-          </div>
-          <div className="context-row">
-            <span>教練長期記憶</span>
-            <strong className="mono">{memories.length} 條規則</strong>
+          <div>
+            <div className="context-row">
+              <span>資料來源</span>
+              <strong className="mono">{isDemo ? '展示模式' : 'Intervals.icu'}</strong>
+            </div>
+            <div className="context-row">
+              <span>目前 FTP / 推力比</span>
+              <strong className="mono">
+                {profile.ftp}W ({(profile.ftp / profile.weightKg).toFixed(2)})
+              </strong>
+            </div>
+            <div className="context-row">
+              <span>CTL / ATL / TSB</span>
+              <strong className="mono">
+                {latestW ? `${latestW.ctl.toFixed(0)} / ${latestW.atl.toFixed(0)} / ${tsb}` : '-'}
+              </strong>
+            </div>
+            <div className="context-row">
+              <span>最新 HRV / RHR</span>
+              <strong className="mono">
+                {latestW?.hrv ?? '-'}ms / {latestW?.restingHR ?? '-'}bpm
+              </strong>
+            </div>
+            <div className="context-row">
+              <span>已帶入騎乘數</span>
+              <strong className="mono">最近 {Math.min(10, activities.length)} 筆</strong>
+            </div>
+            <div className="context-row">
+              <span>教練長期記憶</span>
+              <strong className="mono">{memories.length} 條規則</strong>
+            </div>
           </div>
         </div>
-        <p className="helper-text">
-          小技巧：AI 教練產出的結構化課表會自動轉為功率圖，點一下即可寫回 Intervals.icu 並透過你的帳號自動同步到
-          Garmin 車錶。
-        </p>
       </aside>
     </div>
   );

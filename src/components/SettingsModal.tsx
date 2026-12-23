@@ -151,12 +151,12 @@ export function SettingsModal({
               id="set-gemini-key"
               type="password"
               className="input mono"
-              placeholder="AIza..."
+              placeholder="AQ...（Google AI Studio 產生的金鑰）"
               value={draft.geminiApiKey}
               onChange={(e) => setDraft({ ...draft, geminiApiKey: e.target.value })}
             />
             <p className="helper-text">
-              可至 Google AI Studio 免費或付費方案建立 API Key。
+              可至 Google AI Studio 建立 API Key（Google AI Pro 訂閱者可於 AI Studio 領取每月 $10 抵免額）。
             </p>
           </div>
 
