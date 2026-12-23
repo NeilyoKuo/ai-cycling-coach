@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   Activity,
   Bike,
   CalendarDays,
+  Cloud,
+  CloudOff,
+  LogOut,
   MessageSquareText,
   RefreshCw,
   Settings,
@@ -18,6 +22,14 @@ import {
   generateDemoPlannedEvents,
   generateDemoWellness,
 } from './data/demoData';
+import {
+  getStandaloneUrl,
+  signInWithGoogle,
+  signOutGoogle,
+  subscribeAuth,
+  subscribeRiderCloudState,
+  writeRiderCloudState,
+} from './services/firebase';
 import { buildCoachSystemInstruction, streamCoachReply } from './services/gemini';
 import {
   deletePlannedWorkout,
@@ -58,6 +70,10 @@ type TabKey = 'dashboard' | 'coach' | 'planner' | 'profile';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('dashboard');
+  const [user, setUser] = useState<User | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [popupFallbackUrl, setPopupFallbackUrl] = useState<string | null>(null);
+
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [profile, setProfile] = useState<AthleteProfile>(() => loadProfile());
   const [memories, setMemories] = useState<CoachMemoryItem[]>(() => loadMemories());
@@ -84,18 +100,61 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
 
+  // Refs to avoid stale closures inside Firestore snapshot callbacks
+  const latestStateRef = useRef({
+    settings,
+    profile,
+    memories,
+    messages,
+    monthlyUsage,
+  });
+  latestStateRef.current = { settings, profile, memories, messages, monthlyUsage };
+
+  const lastSyncedIcuKeyRef = useRef<string>('');
+  const seededUidRef = useRef<string | null>(null);
+
   const isDemo = !settings.intervalsApiKey.trim();
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     setTimeout(() => {
       setToastMsg((cur) => (cur === msg ? null : cur));
-    }, 3200);
+    }, 3400);
   }, []);
 
+  const persistToCloud = useCallback(
+    async (
+      override?: Partial<{
+        settings: AppSettings;
+        profile: AthleteProfile;
+        memories: CoachMemoryItem[];
+        messages: ChatMessage[];
+        monthlyUsage: MonthlyUsageSummary;
+      }>,
+      targetUser: User | null = user,
+    ) => {
+      if (!targetUser) return;
+      const cur = latestStateRef.current;
+      try {
+        await writeRiderCloudState(targetUser.uid, {
+          settings: override?.settings ?? cur.settings,
+          profile: override?.profile ?? cur.profile,
+          memories: override?.memories ?? cur.memories,
+          chat: override?.messages ?? cur.messages,
+          monthlyUsage: override?.monthlyUsage ?? cur.monthlyUsage,
+        });
+      } catch (err) {
+        console.error(err);
+        setErrorMsg('雲端同步寫入失敗，請確認網路連線或重新登入 Google 帳號。');
+      }
+    },
+    [user],
+  );
+
   const syncIntervals = useCallback(
-    async (cfg: AppSettings = settings) => {
+    async (cfg: AppSettings = latestStateRef.current.settings) => {
       if (!cfg.intervalsApiKey.trim()) {
+        lastSyncedIcuKeyRef.current = '';
         setActivities(generateDemoActivities());
         setWellness(generateDemoWellness());
         setPlannedEvents(generateDemoPlannedEvents());
@@ -108,11 +167,11 @@ export function App() {
           cfg.intervalsAthleteId,
           cfg.intervalsApiKey,
         );
+        lastSyncedIcuKeyRef.current = `${cfg.intervalsAthleteId}:${cfg.intervalsApiKey}`;
         setActivities(bundle.activities);
         setWellness(bundle.wellness);
         setPlannedEvents(bundle.plannedEvents);
 
-        // Gently sync FTP/weight/HR if returned by Intervals.icu
         if (bundle.athlete.ftp || bundle.athlete.weight || bundle.athlete.lthr) {
           setProfile((prev) => {
             const updated: AthleteProfile = {
@@ -136,16 +195,118 @@ export function App() {
         setSyncing(false);
       }
     },
-    [settings, showToast],
+    [showToast],
   );
 
+  // Initial local Intervals.icu sync if key already cached
   useEffect(() => {
     if (settings.intervalsApiKey.trim()) {
       syncIntervals(settings);
     }
-    // Only auto-sync on initial mount if key already exists
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Firebase Auth & Firestore real-time cloud sync
+  useEffect(() => {
+    let unsubCloud: (() => void) | null = null;
+
+    const unsubAuth = subscribeAuth((authUser) => {
+      unsubCloud?.();
+      unsubCloud = null;
+      setUser(authUser);
+
+      if (!authUser) {
+        seededUidRef.current = null;
+        return;
+      }
+
+      unsubCloud = subscribeRiderCloudState(
+        authUser.uid,
+        (cloud) => {
+          if (!cloud) {
+            // First time this Google account signs in: push current local state up to cloud
+            if (seededUidRef.current !== authUser.uid) {
+              seededUidRef.current = authUser.uid;
+              void persistToCloud(undefined, authUser).then(() => {
+                showToast('已啟用雲端同步，本機設定已備份至你的 Google 帳號');
+              });
+            }
+            return;
+          }
+
+          seededUidRef.current = authUser.uid;
+
+          if (cloud.settings) {
+            saveSettings(cloud.settings);
+            setSettings(cloud.settings);
+            const keySig = `${cloud.settings.intervalsAthleteId}:${cloud.settings.intervalsApiKey}`;
+            if (
+              cloud.settings.intervalsApiKey.trim() &&
+              keySig !== lastSyncedIcuKeyRef.current
+            ) {
+              void syncIntervals(cloud.settings);
+            }
+          }
+          if (cloud.profile) {
+            saveProfile(cloud.profile);
+            setProfile(cloud.profile);
+          }
+          if (Array.isArray(cloud.memories)) {
+            saveMemories(cloud.memories);
+            setMemories(cloud.memories);
+          }
+          if (Array.isArray(cloud.chat)) {
+            saveChatHistory(cloud.chat);
+            setMessages(cloud.chat);
+          }
+          if (cloud.monthlyUsage) {
+            setMonthlyUsage(cloud.monthlyUsage);
+          }
+        },
+        (err) => {
+          console.error(err);
+          setErrorMsg('讀取雲端同步資料時發生權限或連線錯誤，請重新整理後再試。');
+        },
+      );
+    });
+
+    return () => {
+      unsubCloud?.();
+      unsubAuth();
+    };
+  }, [persistToCloud, showToast, syncIntervals]);
+
+  const handleGoogleSignIn = async () => {
+    setAuthBusy(true);
+    setErrorMsg(null);
+    setPopupFallbackUrl(null);
+    try {
+      const signedIn = await signInWithGoogle();
+      if (signedIn) {
+        showToast(`已登入 ${signedIn.email || signedIn.displayName || 'Google 帳號'}`);
+      }
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        code === 'auth/unauthorized-domain'
+      ) {
+        setPopupFallbackUrl(getStandaloneUrl());
+        setErrorMsg('瀏覽器封鎖了 Google 登入視窗或目前網域尚未生效，請在新分頁開啟後重試。');
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : 'Google 登入失敗，請稍後再試。');
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    await signOutGoogle();
+    showToast('已登出 Google 雲端同步（本機資料仍保留）');
+  };
 
   const handleSaveSettings = (next: AppSettings) => {
     const modelChanged = next.geminiModel !== settings.geminiModel;
@@ -155,17 +316,20 @@ export function App() {
       setLastInteractionId(undefined);
       saveLastInteractionId(undefined);
     }
-    showToast('API 設定已儲存');
-    syncIntervals(next);
+    void persistToCloud({ settings: next });
+    showToast(user ? 'API 設定已儲存並同步至雲端' : 'API 設定已儲存');
+    void syncIntervals(next);
   };
 
   const handleClearKeys = () => {
     const next = clearApiKeys();
     setSettings(next);
+    lastSyncedIcuKeyRef.current = '';
     setActivities(generateDemoActivities());
     setWellness(generateDemoWellness());
     setPlannedEvents(generateDemoPlannedEvents());
-    showToast('已清除本機金鑰，切換回展示模式');
+    void persistToCloud({ settings: next });
+    showToast('已清除金鑰，切換回展示模式');
   };
 
   const handleSendMessage = async (text: string) => {
@@ -223,23 +387,23 @@ export function App() {
         saveLastInteractionId(result.interactionId);
       }
 
+      let updatedUsage = monthlyUsage;
       if (result.usage) {
-        setMonthlyUsage(recordMonthlyUsage(result.usage));
+        updatedUsage = recordMonthlyUsage(result.usage);
+        setMonthlyUsage(updatedUsage);
       }
 
-      setMessages((prev) => {
-        const finalized = prev.map((m) =>
-          m.id === assistantId
-            ? { ...m, content: result.text || m.content, usage: result.usage }
-            : m,
-        );
-        saveChatHistory(finalized);
-        return finalized;
-      });
+      const finalizedMessages = nextMessages.map((m) =>
+        m.id === assistantId
+          ? { ...m, content: result.text || m.content, usage: result.usage }
+          : m,
+      );
+      setMessages(finalizedMessages);
+      saveChatHistory(finalizedMessages);
+      void persistToCloud({ messages: finalizedMessages, monthlyUsage: updatedUsage });
     } catch (err) {
       const errText = err instanceof Error ? err.message : '呼叫 Gemini API 失敗';
       setErrorMsg(`Gemini 回覆失敗：${errText}`);
-      // Clear stale interaction ID in case previous interaction expired
       setLastInteractionId(undefined);
       saveLastInteractionId(undefined);
       setMessages((prev) =>
@@ -255,7 +419,9 @@ export function App() {
   };
 
   const handleResetMonthlyUsage = () => {
-    setMonthlyUsage(resetMonthlyUsage());
+    const next = resetMonthlyUsage();
+    setMonthlyUsage(next);
+    void persistToCloud({ monthlyUsage: next });
     showToast('已重設本月預估花費統計');
   };
 
@@ -264,6 +430,7 @@ export function App() {
     saveChatHistory([]);
     setLastInteractionId(undefined);
     saveLastInteractionId(undefined);
+    void persistToCloud({ messages: [] });
     showToast('已開啟新的教練對話');
   };
 
@@ -337,7 +504,8 @@ export function App() {
   const handleSaveProfile = (next: AthleteProfile) => {
     saveProfile(next);
     setProfile(next);
-    showToast('選手檔案已更新');
+    void persistToCloud({ profile: next });
+    showToast(user ? '選手檔案已更新並同步至雲端' : '選手檔案已更新');
   };
 
   const handleAddMemory = (category: CoachMemoryItem['category'], content: string) => {
@@ -352,6 +520,7 @@ export function App() {
     ];
     saveMemories(next);
     setMemories(next);
+    void persistToCloud({ memories: next });
     showToast('已加入教練長期記憶');
   };
 
@@ -359,6 +528,7 @@ export function App() {
     const next = memories.filter((m) => m.id !== id);
     saveMemories(next);
     setMemories(next);
+    void persistToCloud({ memories: next });
     showToast('已移除該記憶條目');
   };
 
@@ -380,6 +550,11 @@ export function App() {
       setMemories(restored.memories);
       setMessages(restored.chat);
       setLastInteractionId(undefined);
+      void persistToCloud({
+        profile: restored.profile,
+        memories: restored.memories,
+        messages: restored.chat,
+      });
       showToast('已成功匯入還原備份資料');
     } catch {
       setErrorMsg('備份檔格式不正確，請確認選擇的是 VeloMind 匯出的 JSON 檔案。');
@@ -432,6 +607,36 @@ export function App() {
           </nav>
 
           <div className="topbar-actions">
+            {user ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span
+                  className="badge badge-pine"
+                  title={`已啟用跨裝置雲端同步：${user.email || ''}`}
+                  style={{ padding: '5px 10px', fontSize: 12 }}
+                >
+                  <Cloud size={13} />
+                  雲端同步中
+                </span>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={handleGoogleSignOut}
+                  title="登出 Google 雲端同步"
+                >
+                  <LogOut size={14} />
+                </button>
+              </div>
+            ) : (
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={handleGoogleSignIn}
+                disabled={authBusy}
+                title="登入 Google 帳號以跨裝置同步 API Key、檔案與對話"
+              >
+                <CloudOff size={14} />
+                {authBusy ? '登入中...' : 'Sign in with Google'}
+              </button>
+            )}
+
             {!isDemo && (
               <button
                 className="btn btn-secondary btn-sm"
@@ -457,8 +662,29 @@ export function App() {
       <main className="main-content">
         {errorMsg && (
           <div className="error-banner" role="alert">
-            <span>{errorMsg}</span>
-            <button className="btn btn-ghost btn-sm" onClick={() => setErrorMsg(null)}>
+            <span>
+              {errorMsg}
+              {popupFallbackUrl && (
+                <>
+                  {' '}
+                  <a
+                    href={popupFallbackUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ color: 'inherit', fontWeight: 700, textDecoration: 'underline' }}
+                  >
+                    Open in Browser to Sign In
+                  </a>
+                </>
+              )}
+            </span>
+            <button
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setErrorMsg(null);
+                setPopupFallbackUrl(null);
+              }}
+            >
               關閉
             </button>
           </div>
@@ -523,6 +749,7 @@ export function App() {
       {settingsOpen && (
         <SettingsModal
           settings={settings}
+          isSignedIn={!!user}
           onSave={handleSaveSettings}
           onClearKeys={handleClearKeys}
           onClose={() => setSettingsOpen(false)}

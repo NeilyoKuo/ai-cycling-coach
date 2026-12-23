@@ -1,0 +1,113 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// Collection riderStates (ID: {uid} matching Firebase Auth UID) ->
+//   ownerId: string (required, immutable, == uid, size <= 128)
+//   settings: map (required, keys: intervalsAthleteId, intervalsApiKey, geminiApiKey, geminiModel; all strings with size <= 256)
+//   profile: map (required, keys: name, weightKg, ftp, targetFtp, lthr, maxHr, targetEventName, targetEventDate, targetEventNotes, weekdayHours, weekendHours, equipment)
+//   memories: list (required, size <= 100)
+//   chat: list (required, size <= 50)
+//   monthlyUsage: map (required, keys: monthKey, requests, inputTokens, outputTokens, estimatedCostUsd, monthlyBudgetUsd)
+//   updatedAt: string (required, ISO timestamp, size <= 64)
+//
+// Access Matrix:
+// Collection riderStates/{uid} ->
+//   get: owner only (request.auth.uid == uid)
+//   list: denied (false)
+//   create: owner only (request.auth.uid == uid && request.resource.data.ownerId == uid && isValidRiderState)
+//   update: owner only (request.auth.uid == uid && ownerId immutable && isValidRiderState)
+//   delete: owner only (request.auth.uid == uid)
+// All other paths -> denied by default.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidSettings(s) {
+      return s is map
+        && s.keys().hasAll(['intervalsAthleteId', 'intervalsApiKey', 'geminiApiKey', 'geminiModel'])
+        && s.keys().hasOnly(['intervalsAthleteId', 'intervalsApiKey', 'geminiApiKey', 'geminiModel'])
+        && s.intervalsAthleteId is string && s.intervalsAthleteId.size() <= 64
+        && s.intervalsApiKey is string && s.intervalsApiKey.size() <= 256
+        && s.geminiApiKey is string && s.geminiApiKey.size() <= 256
+        && s.geminiModel is string && s.geminiModel.size() > 0 && s.geminiModel.size() <= 64;
+    }
+
+    function isValidProfile(p) {
+      return p is map
+        && p.keys().hasAll([
+          'name', 'weightKg', 'ftp', 'targetFtp', 'lthr', 'maxHr',
+          'targetEventName', 'targetEventDate', 'targetEventNotes',
+          'weekdayHours', 'weekendHours', 'equipment'
+        ])
+        && p.keys().hasOnly([
+          'name', 'weightKg', 'ftp', 'targetFtp', 'lthr', 'maxHr',
+          'targetEventName', 'targetEventDate', 'targetEventNotes',
+          'weekdayHours', 'weekendHours', 'equipment'
+        ])
+        && p.name is string && p.name.size() <= 100
+        && p.weightKg is number && p.weightKg >= 0 && p.weightKg <= 300
+        && p.ftp is number && p.ftp >= 0 && p.ftp <= 1000
+        && p.targetFtp is number && p.targetFtp >= 0 && p.targetFtp <= 1000
+        && p.lthr is number && p.lthr >= 0 && p.lthr <= 250
+        && p.maxHr is number && p.maxHr >= 0 && p.maxHr <= 260
+        && p.targetEventName is string && p.targetEventName.size() <= 160
+        && p.targetEventDate is string && p.targetEventDate.size() <= 32
+        && p.targetEventNotes is string && p.targetEventNotes.size() <= 1000
+        && p.weekdayHours is string && p.weekdayHours.size() <= 200
+        && p.weekendHours is string && p.weekendHours.size() <= 200
+        && p.equipment is string && p.equipment.size() <= 300;
+    }
+
+    function isValidMonthlyUsage(u) {
+      return u is map
+        && u.keys().hasAll(['monthKey', 'requests', 'inputTokens', 'outputTokens', 'estimatedCostUsd', 'monthlyBudgetUsd'])
+        && u.keys().hasOnly(['monthKey', 'requests', 'inputTokens', 'outputTokens', 'estimatedCostUsd', 'monthlyBudgetUsd'])
+        && u.monthKey is string && u.monthKey.size() <= 16
+        && u.requests is number && u.requests >= 0
+        && u.inputTokens is number && u.inputTokens >= 0
+        && u.outputTokens is number && u.outputTokens >= 0
+        && u.estimatedCostUsd is number && u.estimatedCostUsd >= 0
+        && u.monthlyBudgetUsd is number && u.monthlyBudgetUsd >= 0 && u.monthlyBudgetUsd <= 10000;
+    }
+
+    function isValidRiderState(data) {
+      return data is map
+        && data.keys().hasAll(['ownerId', 'settings', 'profile', 'memories', 'chat', 'monthlyUsage', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'settings', 'profile', 'memories', 'chat', 'monthlyUsage', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64
+        && isValidSettings(data.settings)
+        && isValidProfile(data.profile)
+        && data.memories is list && data.memories.size() <= 100
+        && data.chat is list && data.chat.size() <= 50
+        && isValidMonthlyUsage(data.monthlyUsage);
+    }
+
+    match /riderStates/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow create: if isOwner(uid)
+        && request.resource.data.ownerId == uid
+        && isValidRiderState(request.resource.data);
+      allow update: if isOwner(uid)
+        && areImmutableFieldsUnchanged(['ownerId'])
+        && isValidRiderState(request.resource.data);
+      allow delete: if isOwner(uid);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -6,6 +6,7 @@ import type { AppSettings, GeminiModelId } from '../types';
 
 interface SettingsModalProps {
   settings: AppSettings;
+  isSignedIn: boolean;
   onSave: (settings: AppSettings) => void;
   onClearKeys: () => void;
   onClose: () => void;
@@ -13,6 +14,7 @@ interface SettingsModalProps {
 
 export function SettingsModal({
   settings,
+  isSignedIn,
   onSave,
   onClearKeys,
   onClose,
@@ -88,9 +90,9 @@ export function SettingsModal({
         >
           <ShieldCheck size={18} style={{ flexShrink: 0, marginTop: 2 }} />
           <span>
-            本網站為純前端靜態應用，所有 API Key 僅儲存在你自己的瀏覽器{' '}
-            <code className="mono">localStorage</code>，直接連線至 Intervals.icu 與 Google Gemini
-            官方 API，絕不經過第三方伺服器。
+            {isSignedIn
+              ? '已啟用跨裝置雲端同步：你的設定、API Key 與檔案會加密存放於你專屬的個人雲端空間（僅你本人 Google 帳號登入後可讀寫），電腦與手機即時同步。'
+              : '未登入狀態下，所有 API Key 僅儲存在目前瀏覽器本機；若想在手機與電腦自動同步，請先點選右上角「Sign in with Google」。'}
           </span>
         </div>
 
