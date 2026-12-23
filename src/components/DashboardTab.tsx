@@ -8,6 +8,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import type { AthleteProfile, IntervalsActivity, WellnessDay } from '../types';
+import { diffDaysFromLocalToday } from '../utils/date';
 import { FitnessChart } from './FitnessChart';
 
 interface DashboardTabProps {
@@ -57,14 +58,10 @@ export function DashboardTab({
   const targetWkg =
     profile.weightKg > 0 ? (profile.targetFtp / profile.weightKg).toFixed(2) : '-';
 
-  const daysToRace = profile.targetEventDate
-    ? Math.max(
-        0,
-        Math.ceil(
-          (new Date(profile.targetEventDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24),
-        ),
-      )
+  const rawDaysToRace = profile.targetEventDate
+    ? diffDaysFromLocalToday(profile.targetEventDate)
     : null;
+  const daysToRace = rawDaysToRace !== null ? Math.max(0, rawDaysToRace) : null;
 
   const hrvValues = wellness
     .slice(-7)

@@ -65,6 +65,7 @@ import {
   saveProfile,
   saveSettings,
 } from './utils/storage';
+import { getLocalDateString } from './utils/date';
 
 type TabKey = 'dashboard' | 'coach' | 'planner' | 'profile';
 
@@ -514,7 +515,7 @@ export function App() {
         id: `mem-${Date.now()}`,
         category,
         content,
-        createdAt: new Date().toISOString().slice(0, 10),
+        createdAt: getLocalDateString(0),
       },
       ...memories,
     ];
@@ -537,7 +538,7 @@ export function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `velomind-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `velomind-backup-${getLocalDateString(0)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     showToast('已下載備份 JSON');

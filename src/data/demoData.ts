@@ -5,11 +5,10 @@ import type {
   PlannedEvent,
   WellnessDay,
 } from '../types';
+import { getLocalDateString } from '../utils/date';
 
 function formatDateOffset(daysAgo: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - daysAgo);
-  return d.toISOString().slice(0, 10);
+  return getLocalDateString(-daysAgo);
 }
 
 export const DEFAULT_ATHLETE_PROFILE: AthleteProfile = {

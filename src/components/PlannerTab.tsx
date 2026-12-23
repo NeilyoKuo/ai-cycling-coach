@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { CalendarPlus, Trash2 } from 'lucide-react';
 import { CLIMBING_WORKOUT_TEMPLATES } from '../data/demoData';
 import type { ParsedWorkout, PlannedEvent } from '../types';
+import { getLocalDateString } from '../utils/date';
 import { WorkoutBars } from './WorkoutBars';
 
 interface PlannerTabProps {
@@ -17,7 +18,7 @@ export function PlannerTab({
   onSyncWorkout,
   onDeleteWorkout,
 }: PlannerTabProps) {
-  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const tomorrow = getLocalDateString(1);
   const [date, setDate] = useState(tomorrow);
   const [name, setName] = useState(CLIMBING_WORKOUT_TEMPLATES[0].name);
   const [type, setType] = useState<'Ride' | 'VirtualRide'>('VirtualRide');

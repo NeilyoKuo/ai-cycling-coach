@@ -1,4 +1,9 @@
 import { GoogleGenAI } from '@google/genai';
+import {
+  diffDaysFromLocalToday,
+  getLocalDateString,
+  getLocalDateTimeContext,
+} from '../utils/date';
 import type {
   AthleteProfile,
   CoachMemoryItem,
@@ -107,16 +112,13 @@ export function buildCoachSystemInstruction(ctx: {
   isDemo: boolean;
 }): string {
   const { profile, memories, activities, wellness, plannedEvents, isDemo } = ctx;
-  const today = new Date().toISOString().slice(0, 10);
+  const { dateStr: today, weekdayZh, timeStr, timeZone } = getLocalDateTimeContext();
   const wkg = profile.weightKg > 0 ? (profile.ftp / profile.weightKg).toFixed(2) : '-';
   const targetWkg =
     profile.weightKg > 0 ? (profile.targetFtp / profile.weightKg).toFixed(2) : '-';
 
   const daysToRace = profile.targetEventDate
-    ? Math.ceil(
-        (new Date(profile.targetEventDate).getTime() - new Date(today).getTime()) /
-          (1000 * 60 * 60 * 24),
-      )
+    ? diffDaysFromLocalToday(profile.targetEventDate)
     : null;
 
   const recentWellness = wellness.slice(-7);
@@ -171,7 +173,8 @@ export function buildCoachSystemInstruction(ctx: {
   return `你是一位世界級的公路車耐力與爬坡教練（專精於功率訓練、FTP 提升、長距離爬坡如武嶺挑戰、週期化課表設計與 HRV 恢復監控）。
 請一律使用**繁體中文（台灣慣用單車術語：功率、迴轉速、心率漂移、訓練台、外騎、閾值、間歇、減量週）**回覆，語氣專業、精準、務實且具鼓勵性，避免空泛廢話。
 
-今天日期：${today}${isDemo ? '（注意：目前為展示模式範例數據，請仍像真實教練般分析）' : ''}
+選手所在地現在時間：${today}（${weekdayZh}）${timeStr}（時區：${timeZone}）${isDemo ? '（注意：目前為展示模式範例數據，請仍像真實教練般分析）' : ''}
+請一律以選手所在地時區（${timeZone}）的日期與星期為準來判斷「今天」、「明天」、「本週」與排定課表日期。
 
 ## 選手檔案
 - 姓名：${profile.name}
@@ -312,7 +315,7 @@ export function parseWorkoutBlocks(markdown: string): {
       }
     }
 
-    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const tomorrow = getLocalDateString(1);
     segments.push({
       type: 'workout',
       workout: {
