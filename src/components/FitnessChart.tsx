@@ -5,6 +5,57 @@ interface FitnessChartProps {
   data: WellnessDay[];
 }
 
+interface TsbZoneDef {
+  id: 'fresh' | 'grey' | 'optimal' | 'danger';
+  rangeLabel: string;
+  title: string;
+  advice: string;
+  badgeClass: string;
+  accentColor: string;
+}
+
+const TSB_ZONES: TsbZoneDef[] = [
+  {
+    id: 'fresh',
+    rangeLabel: '+5 ～ +25+',
+    title: '巔峰新鮮區',
+    advice: '賽前減量週最理想狀態，適合測 FTP 或參加比賽（待太久體能會流失）。',
+    badgeClass: 'badge-pine',
+    accentColor: 'var(--pine)',
+  },
+  {
+    id: 'grey',
+    rangeLabel: '-10 ～ +5',
+    title: '維持／輕負荷區',
+    advice: '疲勞輕微，身體隨時準備好吃高品質間歇課表。',
+    badgeClass: 'badge-neutral',
+    accentColor: 'var(--slate-blue)',
+  },
+  {
+    id: 'optimal',
+    rangeLabel: '-10 ～ -25',
+    title: '黃金進步區',
+    advice: '漸進負荷週最常待的區間，「有點累但扛得住」，體能（CTL）成長最快。',
+    badgeClass: 'badge-ochre',
+    accentColor: 'var(--ochre)',
+  },
+  {
+    id: 'danger',
+    rangeLabel: '低於 -25',
+    title: '過勞警戒區',
+    advice: '過度訓練、生病或受傷風險大增，必須立刻減量或休息。',
+    badgeClass: 'badge-crimson',
+    accentColor: 'var(--crimson)',
+  },
+];
+
+export function classifyTsbZone(tsb: number): TsbZoneDef {
+  if (tsb > 5) return TSB_ZONES[0];
+  if (tsb >= -10) return TSB_ZONES[1];
+  if (tsb >= -25) return TSB_ZONES[2];
+  return TSB_ZONES[3];
+}
+
 export function FitnessChart({ data }: FitnessChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -57,6 +108,7 @@ export function FitnessChart({ data }: FitnessChartProps) {
 
   const activeDay = hoverIdx !== null ? data[hoverIdx] : data[lastIdx];
   const activeTsb = activeDay ? +(activeDay.ctl - activeDay.atl).toFixed(1) : 0;
+  const activeZone = classifyTsbZone(activeTsb);
 
   return (
     <div className="chart-wrap">
@@ -95,6 +147,9 @@ export function FitnessChart({ data }: FitnessChartProps) {
           <span className="chart-readout-item">
             <span className="legend-dot" style={{ background: '#1f6f54' }} />
             TSB {activeTsb > 0 ? `+${activeTsb}` : activeTsb}
+          </span>
+          <span className={`badge ${activeZone.badgeClass}`} style={{ fontFamily: 'var(--font-sans)' }}>
+            {activeZone.title}
           </span>
           {activeDay.hrv != null && (
             <span className="chart-readout-item">HRV {activeDay.hrv}ms</span>
@@ -211,6 +266,41 @@ export function FitnessChart({ data }: FitnessChartProps) {
           );
         })}
       </svg>
+
+      {/* TSB Form Zone Guide */}
+      <div className="tsb-guide" aria-label="TSB 狀態值區間對照">
+        <div className="tsb-guide-header">
+          <strong>TSB（狀態值 / Form ＝ CTL − ATL）＝ 雙腳新鮮度</strong>
+          <span className="helper-text">
+            {hoverIdx !== null ? `${activeDay.id} 落點：` : '目前落點：'}
+            <strong style={{ color: 'var(--ink-primary)' }}>
+              {activeTsb > 0 ? `+${activeTsb}` : activeTsb}（{activeZone.title}）
+            </strong>
+          </span>
+        </div>
+        <div className="tsb-zone-grid">
+          {TSB_ZONES.map((z) => {
+            const isActive = z.id === activeZone.id;
+            return (
+              <div
+                key={z.id}
+                className={`tsb-zone-item ${isActive ? 'active' : ''}`}
+              >
+                <div className="tsb-zone-top">
+                  <span className="tsb-zone-range mono">{z.rangeLabel}</span>
+                  {isActive && (
+                    <span className={`badge ${z.badgeClass}`}>
+                      {hoverIdx !== null ? '所選日' : '目前所在'}
+                    </span>
+                  )}
+                </div>
+                <div className="tsb-zone-title">{z.title}</div>
+                <p className="tsb-zone-advice">{z.advice}</p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }

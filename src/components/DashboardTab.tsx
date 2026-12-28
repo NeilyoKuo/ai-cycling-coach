@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import type { AthleteProfile, IntervalsActivity, WellnessDay } from '../types';
 import { diffDaysFromLocalToday } from '../utils/date';
-import { FitnessChart } from './FitnessChart';
+import { classifyTsbZone, FitnessChart } from './FitnessChart';
 
 interface DashboardTabProps {
   profile: AthleteProfile;
@@ -23,11 +23,8 @@ interface DashboardTabProps {
 }
 
 function getFormStatus(tsb: number): { label: string; badgeClass: string } {
-  if (tsb > 15) return { label: '完全恢復 / 狀態極佳', badgeClass: 'badge-pine' };
-  if (tsb >= 5) return { label: '新鮮（適合測驗/比賽）', badgeClass: 'badge-pine' };
-  if (tsb >= -10) return { label: '灰色區間（維持）', badgeClass: 'badge-neutral' };
-  if (tsb >= -25) return { label: '最佳訓練區間', badgeClass: 'badge-ochre' };
-  return { label: '高疲勞（注意恢復）', badgeClass: 'badge-crimson' };
+  const z = classifyTsbZone(tsb);
+  return { label: z.title, badgeClass: z.badgeClass };
 }
 
 function formatDuration(secs: number): string {
