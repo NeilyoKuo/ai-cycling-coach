@@ -494,27 +494,53 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  font-weight: 600;
 }
 
-.legend-swatch {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
+.legend-line {
+  width: 16px;
+  height: 3px;
+  border-radius: 2px;
+  display: inline-block;
 }
 
-.chart-tooltip {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  background: rgba(24, 24, 27, 0.94);
-  color: #ffffff;
-  padding: 8px 12px;
-  border-radius: 8px;
-  font-size: 12px;
-  pointer-events: none;
-  display: flex;
-  gap: 12px;
+.legend-line.dashed {
+  height: 0;
+  background: transparent;
+  border-top: 2.5px dashed;
+}
+
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.chart-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
   flex-wrap: wrap;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  font-size: 12.5px;
+  color: var(--ink-primary);
+  margin-bottom: 10px;
+}
+
+.chart-readout-date {
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.chart-readout-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-secondary);
 }
 
 /* Activities Table */

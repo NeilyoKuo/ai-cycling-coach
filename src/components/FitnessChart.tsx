@@ -13,8 +13,8 @@ export function FitnessChart({ data }: FitnessChartProps) {
   }
 
   const width = 760;
-  const height = 220;
-  const pad = { top: 20, right: 16, bottom: 28, left: 36 };
+  const height = 230;
+  const pad = { top: 18, right: 56, bottom: 28, left: 36 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
 
@@ -22,8 +22,8 @@ export function FitnessChart({ data }: FitnessChartProps) {
   const atlVals = data.map((d) => d.atl ?? 0);
   const tsbVals = data.map((d) => +((d.ctl ?? 0) - (d.atl ?? 0)).toFixed(1));
 
-  const maxLoad = Math.max(40, ...ctlVals, ...atlVals) * 1.12;
-  const minVal = Math.min(-25, ...tsbVals) * 1.1;
+  const maxLoad = Math.max(30, ...ctlVals, ...atlVals) * 1.15;
+  const minVal = Math.min(-20, ...tsbVals) * 1.15;
   const range = maxLoad - minVal || 1;
 
   const xAt = (i: number) =>
@@ -38,41 +38,67 @@ export function FitnessChart({ data }: FitnessChartProps) {
   const tsbPath = makePath(tsbVals);
   const zeroY = yAt(0);
 
-  const ctlArea = `${ctlPath} L${xAt(data.length - 1).toFixed(1)},${zeroY.toFixed(1)} L${xAt(0).toFixed(1)},${zeroY.toFixed(1)} Z`;
+  const lastIdx = data.length - 1;
+  const ctlArea = `${ctlPath} L${xAt(lastIdx).toFixed(1)},${zeroY.toFixed(1)} L${xAt(0).toFixed(1)},${zeroY.toFixed(1)} Z`;
 
-  const activeDay = hoverIdx !== null ? data[hoverIdx] : data[data.length - 1];
+  // Compute non-overlapping Y positions for right-edge direct line labels
+  const rawEndLabels = [
+    { key: 'CTL', y: yAt(ctlVals[lastIdx]), color: '#2563eb' },
+    { key: 'ATL', y: yAt(atlVals[lastIdx]), color: '#d94e1f' },
+    { key: 'TSB', y: yAt(tsbVals[lastIdx]), color: '#1f6f54' },
+  ].sort((a, b) => a.y - b.y);
+
+  const minLabelGap = 14;
+  for (let i = 1; i < rawEndLabels.length; i++) {
+    if (rawEndLabels[i].y - rawEndLabels[i - 1].y < minLabelGap) {
+      rawEndLabels[i].y = rawEndLabels[i - 1].y + minLabelGap;
+    }
+  }
+
+  const activeDay = hoverIdx !== null ? data[hoverIdx] : data[lastIdx];
   const activeTsb = activeDay ? +(activeDay.ctl - activeDay.atl).toFixed(1) : 0;
 
   return (
     <div className="chart-wrap">
-      <div className="card-header" style={{ marginBottom: 10 }}>
+      <div className="card-header" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
         <div>
           <h3 className="card-title">28 天體能與疲勞趨勢（PMC）</h3>
           <p className="card-subtitle">滑鼠移過或點擊日期檢視每日 CTL / ATL / TSB 與 HRV</p>
         </div>
-        <div className="chart-legend">
+        <div className="chart-legend" aria-label="圖表圖例">
           <span className="legend-item">
-            <span className="legend-swatch" style={{ background: '#2563eb' }} />
-            體能 CTL
+            <span className="legend-line" style={{ background: '#2563eb' }} />
+            體能 CTL（藍實線）
           </span>
           <span className="legend-item">
-            <span className="legend-swatch" style={{ background: '#d94e1f' }} />
-            疲勞 ATL
+            <span className="legend-line" style={{ background: '#d94e1f' }} />
+            疲勞 ATL（橘實線）
           </span>
           <span className="legend-item">
-            <span className="legend-swatch" style={{ background: '#1f6f54' }} />
-            狀態 TSB
+            <span className="legend-line dashed" style={{ borderColor: '#1f6f54' }} />
+            狀態 TSB（綠虛線）
           </span>
         </div>
       </div>
 
       {activeDay && (
-        <div className="chart-tooltip mono">
-          <span>{activeDay.id}</span>
-          <span>CTL {activeDay.ctl.toFixed(1)}</span>
-          <span>ATL {activeDay.atl.toFixed(1)}</span>
-          <span>TSB {activeTsb > 0 ? `+${activeTsb}` : activeTsb}</span>
-          {activeDay.hrv != null && <span>HRV {activeDay.hrv}ms</span>}
+        <div className="chart-readout mono" role="status">
+          <span className="chart-readout-date">{activeDay.id}</span>
+          <span className="chart-readout-item">
+            <span className="legend-dot" style={{ background: '#2563eb' }} />
+            CTL {activeDay.ctl.toFixed(1)}
+          </span>
+          <span className="chart-readout-item">
+            <span className="legend-dot" style={{ background: '#d94e1f' }} />
+            ATL {activeDay.atl.toFixed(1)}
+          </span>
+          <span className="chart-readout-item">
+            <span className="legend-dot" style={{ background: '#1f6f54' }} />
+            TSB {activeTsb > 0 ? `+${activeTsb}` : activeTsb}
+          </span>
+          {activeDay.hrv != null && (
+            <span className="chart-readout-item">HRV {activeDay.hrv}ms</span>
+          )}
         </div>
       )}
 
@@ -113,9 +139,24 @@ export function FitnessChart({ data }: FitnessChartProps) {
         <path d={ctlArea} fill="rgba(37, 99, 235, 0.08)" />
 
         {/* Series lines */}
-        <path d={tsbPath} fill="none" stroke="#1f6f54" strokeWidth={1.75} strokeDasharray="4 3" />
-        <path d={atlPath} fill="none" stroke="#d94e1f" strokeWidth={2} />
-        <path d={ctlPath} fill="none" stroke="#2563eb" strokeWidth={2.4} />
+        <path d={tsbPath} fill="none" stroke="#1f6f54" strokeWidth={1.85} strokeDasharray="5 3" />
+        <path d={atlPath} fill="none" stroke="#d94e1f" strokeWidth={2.1} />
+        <path d={ctlPath} fill="none" stroke="#2563eb" strokeWidth={2.5} />
+
+        {/* Right-edge direct line labels */}
+        {rawEndLabels.map((lbl) => (
+          <text
+            key={lbl.key}
+            x={width - pad.right + 8}
+            y={lbl.y + 3.5}
+            fontSize="11"
+            fontWeight="700"
+            fill={lbl.color}
+            fontFamily="JetBrains Mono, monospace"
+          >
+            {lbl.key}
+          </text>
+        ))}
 
         {/* Hover line & dots */}
         {hoverIdx !== null && (
@@ -137,7 +178,7 @@ export function FitnessChart({ data }: FitnessChartProps) {
 
         {/* X axis date labels */}
         {data.map((d, i) => {
-          if (i !== 0 && i !== data.length - 1 && i % 6 !== 0) return null;
+          if (i !== 0 && i !== lastIdx && i % 6 !== 0) return null;
           return (
             <text
               key={d.id}
